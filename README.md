@@ -41,7 +41,7 @@ sudo x86/install.sh w11 --keep
 ```
 
 What you get, in `~/.egg/eggs/w11.egg` (`/root/.egg/...` on Linux): an installed Windows 11
-Pro, local administrator `egg` with no password that logs on by itself, no sleep or screen
+Pro, local administrator `egg` with no password that logs on by itself and never expires, no sleep or screen
 timeout, Fast Startup off (a hibernate-resume would boot blind), VirtIO drivers in. Proof
 files and screenshots land in `results/`. `--keep` leaves the egg; without it the lane
 removes the egg after proving it (that is the test mode). On failure the egg is always kept

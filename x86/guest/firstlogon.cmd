@@ -14,6 +14,15 @@ reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultU
 reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultPassword /t REG_SZ /d "" /f >nul
 reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoLogonCount /f >nul 2>&1
 reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon >> "%P%"
+rem The account's password never expires. Windows ages a local account's password out after 42
+rem days by default, a blank one included: a golden older than that started every clone of it at
+rem "Your password has expired and must be changed", with nobody able to log on unattended
+rem (seen 2026-12-21 on goldens built 2026-11-01). The first line is the machine's policy and is
+rem enough alone; the second marks the account itself. The proof says what the account has: an
+rem empty value after password_expires= is "never".
+net accounts /maxpwage:unlimited >nul 2>&1
+powershell -NoProfile -Command "Set-LocalUser -Name egg -PasswordNeverExpires $true" >nul 2>&1
+powershell -NoProfile -Command "'password_expires=' + [string](Get-LocalUser -Name egg).PasswordExpires" >> "%P%" 2>&1
 if exist C:\egg\provision.cmd (
   echo provision=start>> "%P%"
   call C:\egg\provision.cmd >> C:\egg-provision.txt 2>&1

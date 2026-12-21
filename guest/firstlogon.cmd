@@ -27,6 +27,16 @@ reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultP
 reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoLogonCount /f >nul 2>&1
 reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoLogonCount /f >nul 2>&1
 
+REM The account's password never expires. Windows ages a local account's password out after 42
+REM days by default, a blank one included: a golden older than that started every clone of it at
+REM "Your password has expired and must be changed", with nobody able to log on unattended
+REM (seen 2026-12-21 on goldens built 2026-11-01). The first line is the machine's policy and is
+REM enough alone; the second marks the account itself. The proof says what the account has: an
+REM empty value after password_expires= is "never".
+net accounts /maxpwage:unlimited >nul 2>&1
+powershell -NoProfile -Command "Set-LocalUser -Name egg -PasswordNeverExpires $true" >nul 2>&1
+powershell -NoProfile -Command "'password_expires=' + [string](Get-LocalUser -Name egg).PasswordExpires" >> "%P%" 2>&1
+
 REM Fast Startup off: a hibernate-resume boots blind against a host GPU that
 REM has none of the saved state (egg-drivers/win-gpu/install.cmd has the story).
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power" /v HiberbootEnabled /t REG_DWORD /d 0 /f
