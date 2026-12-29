@@ -22,7 +22,7 @@
 #   4. boot three, headless cold boot: the autologon desktop uploads proof2 and the guest shuts
 #      ITSELF down. A Windows egg is never cut from outside (a hard stop leaves NTFS dirty).
 #   5. with --keep: the golden is made a hub bundle — a cold (disk-only) snapshot named
-#      <name>-build.egg, metadata.toml, and `egg card` (logo + the cold-boot screenshot),
+#      <name>-build.egg, metadata.toml, and `egg card` (the cold-boot screenshot, a --logo),
 #      which signs it; the import / push commands are printed
 #
 # Default ISO: iso/windows.iso (Windows 11 x64). virtio-win.iso is fetched from fedorapeople
@@ -305,20 +305,16 @@ user = "egg"
 autologin = true
 helptext = "Signed in as egg by itself. There is no password."
 META
-if [ -z "$logo" ]; then
-  logo=$OUT/logo-$name.png
-  python3 - "$logo" <<'PY' || fail "could not write a placeholder logo"
-import struct, zlib, sys
-w = h = 512
-row = bytes([0]) + bytes([0x1f, 0x6f, 0xeb] * w)      # one flat blue square; replace with --logo
-raw = row * h
-def chunk(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
-png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b'')
-open(sys.argv[1], 'wb').write(png)
-PY
+# A logo only when one was given (--logo). Without one the Carton console, the hub, the desk and
+# the Dock show Windows' own mark, by the egg's `base` above; a made-up picture would hide it.
+if [ -n "$logo" ]; then
+  "$EGG" card "$name" logo "$logo" >>"$R/$name-bundle.log" 2>&1 || fail "egg card logo failed (see $R/$name-bundle.log)"
 fi
-"$EGG" card "$name" logo "$logo" >>"$R/$name-bundle.log" 2>&1 || fail "egg card logo failed (see $R/$name-bundle.log)"
-"$EGG" card "$name" add "$R/$name-02-coldboot.png" >>"$R/$name-bundle.log" 2>&1 || say "note: screenshot not added to the card (see $R/$name-bundle.log)"
+# Every `egg card` change signs the bundle; `clear` (no screenshots) signs it when there is none to add.
+"$EGG" card "$name" add "$R/$name-02-coldboot.png" >>"$R/$name-bundle.log" 2>&1 || {
+  say "note: screenshot not added to the card (see $R/$name-bundle.log)"
+  "$EGG" card "$name" clear >>"$R/$name-bundle.log" 2>&1 || fail "could not sign the bundle (see $R/$name-bundle.log)"
+}
 [ -s "$BUNDLE/MANIFEST.sig" ] || fail "bundle is not signed (no MANIFEST.sig)"
 say "bundle signed: $BUNDLE"
 cat <<NEXT

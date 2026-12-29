@@ -36,7 +36,7 @@ document; this file is how to operate it and what not to do.
    driver disk is a virtio `[[storage]]`.
 5. The x86 lane with `--keep` already made the bundle: cold snapshot `snapshots/<name>-build.egg`
    (`egg snapshot --egg <name> --snapshot <name>-build --cold`, egg stopped), metadata.toml,
-   `egg card <name> logo <png>` (+ `add <screenshot>`), which signs. The directory name
+   `egg card <name> add <screenshot>` (+ `logo <png>` when `--logo` gave one), which signs. The directory name
    `<name>-build.egg` is what the signature covers; keep it. Then README section 5 for the
    carton import or the push. A bundle pulled from another hub must be re-signed the same
    way before an import.

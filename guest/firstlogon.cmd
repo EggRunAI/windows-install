@@ -40,15 +40,39 @@ powershell -NoProfile -Command "'password_expires=' + [string](Get-LocalUser -Na
 REM Fast Startup off: a hibernate-resume boots blind against a host GPU that
 REM has none of the saved state (egg-drivers/win-gpu/install.cmd has the story).
 reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power" /v HiberbootEnabled /t REG_DWORD /d 0 /f
-REM No screen blanking or sleep: a black screenshot must mean a dead guest, not a timer.
+REM No screen blanking or sleep: a black screenshot must mean a dead guest, not a timer. The
+REM power button shuts Windows down (that is what stops an egg from outside on a Mac).
 powercfg -change monitor-timeout-ac 0
 powercfg -change standby-timeout-ac 0
+powercfg /setacvalueindex scheme_current sub_buttons pbuttonaction 3 >nul 2>&1
+powercfg /setdcvalueindex scheme_current sub_buttons pbuttonaction 3 >nul 2>&1
+powercfg /setactive scheme_current >nul 2>&1
+REM The host keeps the machine's clock in UTC. Windows takes a PC's clock for local time unless
+REM told otherwise, and shows the wrong hour until it has reached a time server.
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation" /v RealTimeIsUniversal /t REG_DWORD /d 1 /f
 
-REM VirtIO GPU 3D driver (attestation-signed; Secure Boot stays on).
-pnputil /add-driver "%MEDIA%drivers\viogpu3d\viogpu3d.inf" /install
+REM The 3D display driver (signed; Secure Boot stays on). Two ways:
+REM   - EggRun's own guest tools disc, which `egg build` attaches beside this media (0.8.1 on).
+REM     It is found by what is at its root, because its letter moves with the number of discs.
+REM     Its install.cmd puts in the driver package and EggRun's user-mode driver, asks nothing,
+REM     and answers with a number: 0 done, 3 done on the signed driver alone, and 1, 2, 4 or 5
+REM     for what went wrong. The app's Setup Windows does the same.
+REM   - the package given to install.sh with --gpu-driver, which is on this media: it wins.
 REM Parenthesised on purpose: `echo x=%ERRORLEVEL%>> f` expands to `x=0>> f`, and cmd
 REM reads `0>>` as a redirection of handle 0 -- the line never reached the file.
+set TOOLS=
+for %%d in (D E F G H I J K L) do if exist %%d:\install.cmd if exist %%d:\VERSION.txt set TOOLS=%%d:
+if exist "%MEDIA%drivers\viogpu3d\viogpu3d.inf" goto package
+if not defined TOOLS goto driverdone
+call %TOOLS%\install.cmd > "%TEMP%\egg-guest-tools.log" 2>&1
+(echo guesttools=%ERRORLEVEL%)>> "%P%"
+goto driverdone
+:package
+pnputil /add-driver "%MEDIA%drivers\viogpu3d\viogpu3d.inf" /install
 (echo pnputil=%ERRORLEVEL%)>> "%P%"
+:driverdone
+REM What the network adapters were in first-time setup, and what they are now (autounattend.xml).
+type C:\Windows\Panther\egg-net.txt >> "%P%" 2>nul
 curl.exe -s -T "%P%" %DB%/w11-proof1.txt
 
 REM The media may get another letter next boot: keep the second stage on C:.

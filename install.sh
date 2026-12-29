@@ -4,14 +4,17 @@
 #   install.sh [name] [--iso <Win11 ARM64 iso>] [--gpu-driver <viogpu3d zip>] [--keep] [--media-only] [--coldboot-only]
 #
 # The product path: `egg build` of the Eggfile here (`FROM windows:11`) with install media
-# repacked to carry autounattend.xml at its root and egg\ (the first-logon scripts, the
-# optional GPU driver). Steps, each a hard failure:
+# repacked to carry autounattend.xml at its root and egg\ (the first-logon scripts). The 3D
+# display driver comes from the disc Egg carries and attaches to the install (0.8.1 on), or from
+# --gpu-driver. Steps, each a hard failure:
 #   1. media: the ISO tree + autounattend.xml + egg\ → one UDF/ISO9660 image with Microsoft's
 #      own efisys.bin as the EFI El Torito image (hdiutil; the user's ISO is never changed)
 #   2. `egg build` writes the egg and boots it with the media; this script answers the
-#      firmware's "Press any key to boot from CD" on THAT boot only
-#   3. Setup + OOBE run from the answer file to an autologged-on desktop; the guest uploads
-#      proof1 to the drop box (elevated, Secure Boot, TPM, driver staged when one was given)
+#      firmware's "Press any key to boot from CD" on THAT boot only, and starts Setup again
+#      when it came up without its answers
+#   3. Setup + OOBE run from the answer file to an autologged-on desktop, with no network until the
+#      first logon (Windows would fetch updates and can stop there for a person); the guest uploads
+#      proof1 to the drop box (elevated, Secure Boot, TPM, driver in when there is one)
 #   4. after its reboot the guest uploads proof2 (autologon persisted; with the GPU driver:
 #      200 % scaling, 3840x2160, VirtIO display adapter) and shuts down → `egg build` exits 0
 #   5. a headless cold boot reaches the desktop; a framebuffer screenshot is saved
@@ -33,7 +36,7 @@ name=w11; keep=0; media_only=0; coldboot_only=0
 while [ $# -gt 0 ]; do case "$1" in
   --iso) ISO=$2; shift 2;; --gpu-driver) ZIP=$2; shift 2;; --keep) keep=1; shift;; --media-only) media_only=1; shift;;
   --coldboot-only) coldboot_only=1; keep=1; shift;;
-  -h|--help) sed -n 2,24p "$0"; exit 2;; -*) echo "install.sh: unknown option $1" >&2; exit 2;; *) name=$1; shift;; esac; done
+  -h|--help) sed -n 2,26p "$0"; exit 2;; -*) echo "install.sh: unknown option $1" >&2; exit 2;; *) name=$1; shift;; esac; done
 say() { printf '[w11-install %s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { say "REFUSED: $*"; exit 2; }
 T0=$(date +%s); el() { echo "$(( $(date +%s) - T0 ))s"; }
@@ -64,10 +67,26 @@ if [ $coldboot_only = 0 ]; then
 # FULL image length (hdiutil's default 1024 sectors truncates the FAT image → unbootable).
 MEDIA=$HERE/out/windows-arm64-egg.iso
 say "media: repacking $(basename "$ISO") with autounattend.xml → $MEDIA"
-MNT=$(hdiutil attach -readonly -nobrowse -noverify "$ISO" 2>/dev/null | tail -1 | awk '{print $NF}')
+# An ISO that is open already (a double click in Finder) cannot be opened a second time: "Resource
+# busy". It is read where it is and left open. One that a program is busy with is asked for again.
+mounted() { hdiutil info -plist 2>/dev/null | python3 -c '
+import os, plistlib, sys
+iso = os.path.realpath(sys.argv[1])
+for image in plistlib.loads(sys.stdin.buffer.read()).get("images", []):
+    if os.path.realpath(image.get("image-path", "")) == iso:
+        for e in image.get("system-entities", []):
+            if e.get("mount-point"): print(e["mount-point"]); sys.exit()' "$1"; }
+MNT=$(mounted "$ISO"); ours=0
+if [ -d "$MNT/sources" ]; then say "media: the ISO is open already, reading it in $MNT"
+else
+  for _ in $(seq 20); do
+    MNT=$(hdiutil attach -readonly -nobrowse -noverify "$ISO" 2>/dev/null | tail -1 | awk '{print $NF}')
+    [ -d "$MNT/sources" ] && { ours=1; break; }; sleep 1
+  done
+fi
 [ -d "$MNT/sources" ] || die "could not mount $ISO"
 STAGE=$HERE/out/stage.$$; rm -rf "$STAGE"; mkdir -p "$STAGE"
-trap 'hdiutil detach "$MNT" -quiet 2>/dev/null; rm -rf "$STAGE"' EXIT
+trap '[ $ours = 1 ] && hdiutil detach "$MNT" -quiet 2>/dev/null; rm -rf "$STAGE"' EXIT
 cp -R "$MNT"/. "$STAGE"/ || die "copying the media tree failed (disk full?)"
 chmod -R u+w "$STAGE"
 mkdir -p "$STAGE/egg"
@@ -81,7 +100,7 @@ rm -f "$MEDIA"
 hdiutil makehybrid -quiet -o "$MEDIA" -iso -udf -joliet -iso-volume-name EGGWIN11 -udf-volume-name EGGWIN11 -joliet-volume-name EGGWIN11 \
   -eltorito-boot "$STAGE/efi/microsoft/boot/efisys.bin" -no-emul-boot -boot-load-size 3360 -eltorito-platform 239 \
   "$STAGE" || die "hdiutil makehybrid failed"
-hdiutil detach "$MNT" -quiet 2>/dev/null; MNT=/nonexistent; rm -rf "$STAGE"
+[ $ours = 1 ] && hdiutil detach "$MNT" -quiet 2>/dev/null; ours=0; rm -rf "$STAGE"
 python3 - "$MEDIA" <<'PY' || die "repacked media has no EFI El Torito entry"
 import struct,sys
 f=open(sys.argv[1],'rb'); f.seek(17*2048); d=f.read(2048)
@@ -107,10 +126,44 @@ for _ in $(seq 60); do [ -S "$S" ] && break; balive || fail "egg build exited be
 mkdir -p "$EH/eggs/$name.egg/screenshots"
 
 # "Press any key to boot from CD" must be answered on this boot and never again (a key on a
-# later boot would run Setup twice). Enter every 0.5 s for 40 s; WinPE ignores the rest.
+# later boot would run Setup twice): Enter every 0.5 s, for 40 s or until Setup is at work.
+#
+# At work = it has laid the disk out, the first thing it does with its answers. Setup looks for
+# autounattend.xml once, seconds after it has the machine, on the drives that are there by then.
+# Its discs are USB drives, and now and then the media is not up yet: it then waits at "Select
+# language settings" for ever, having touched nothing. The machine is reset then and boots from
+# the same discs again, as the app's Setup Windows does (EggRun, crates/egg-core/src/windows_setup.rs).
+DISK=$(ls "$EH/eggs/$name.egg/disks/"*.raw 2>/dev/null | head -1); [ -f "$DISK" ] || fail "the egg has no disk in $EH/eggs/$name.egg/disks"
+table() { local at; for at in 512 4096; do [ "$(dd if="$DISK" bs=1 skip=$at count=8 2>/dev/null | tr -d '\0')" = "EFI PART" ] && return 0; done; return 1; }
+blocks() { stat -f %b "$DISK"; }
+at_work() { # <seconds of patience>: judged against what was on the disk at this boot
+  local had=0 b0 t0=$SECONDS; table && had=1; b0=$(blocks)
+  while [ $((SECONDS - t0)) -lt "$1" ]; do
+    { [ $had = 0 ] && table; } && return 0
+    [ "$(blocks)" -ge $((b0 + 2048)) ] && return 0
+    balive || fail "egg build exited before Windows Setup was at work (see $LOG)"
+    if [ $((SECONDS - t0)) -lt 40 ]; then
+      printf 'KEY 28 1\n' | nc -U "$S" >/dev/null 2>&1; sleep 0.05; printf 'KEY 28 0\n' | nc -U "$S" >/dev/null 2>&1
+    fi
+    sleep 0.45
+  done
+  return 1
+}
 say "pressing a key for the CD prompt"
-for _ in $(seq 80); do printf 'KEY 28 1\n' | nc -U "$S" >/dev/null 2>&1; sleep 0.05; printf 'KEY 28 0\n' | nc -U "$S" >/dev/null 2>&1; sleep 0.45; done
+starts=0
+for patience in 90 150 210 270; do
+  [ $starts = 0 ] || { say "Windows Setup came up without its answers: starting it again ($starts)"; printf 'REBOOT\n' | nc -U "$S" >/dev/null 2>&1; sleep 3; }
+  starts=$((starts + 1))
+  at_work "$patience" && { starts=ok; break; }
+done
+[ "$starts" = ok ] || fail "Windows Setup came up without its answers $starts times"
+say "Windows Setup is at work ($(el))"
 "$D" "$name" shot "$R/$name-01-after-prompt.png" >/dev/null 2>&1
+
+# Where the display driver comes from: --gpu-driver, else the disc this egg binary attached.
+drv=none
+if [ -n "$ZIP" ]; then drv=zip; elif grep -q 'guest tools attached' "$LOG"; then drv=disc; fi
+[ $drv != none ] || say "note: this Egg attaches no driver disc to a build (0.8.1 does): Windows gets no 3D driver"
 
 # ── 3./4. Setup → OOBE → desktop → proofs → shutdown ──────────────────────────
 P1=$HERE/guest/in/w11-proof1.txt; P2=$HERE/guest/in/w11-proof2.txt
@@ -126,16 +179,20 @@ done
 cp "$P1" "$R/$name-proof1.txt"
 grep -q 'elevated=yes' "$R/$name-proof1.txt" || fail "firstlogon.cmd did not run elevated"
 tr -d '\r' < "$R/$name-proof1.txt" | grep -q 'TPM Present: True' || fail "no TPM 2.0 seen by the guest"
-[ -z "$ZIP" ] || grep -q 'pnputil=\(0\|259\|3010\)' "$R/$name-proof1.txt" || fail "GPU driver did not stage (pnputil code in proof1)"
+tr -d '\r\000' < "$R/$name-proof1.txt" | grep -q 'Disabled' || fail "the network was not off during first-time setup (proof1): Windows can stop there and wait for a person"
+case $drv in
+  zip) grep -q 'pnputil=\(0\|259\|3010\)' "$R/$name-proof1.txt" || fail "GPU driver did not stage (pnputil code in proof1)";;
+  disc) tr -d '\r' < "$R/$name-proof1.txt" | grep -qx 'guesttools=[03]' || fail "the driver disc's install.cmd did not succeed (guesttools code in proof1)";;
+esac
 [ -s "$P2" ] || fail "no proof2 within 50 min (the reboot did not reach the desktop)"
 cp "$P2" "$R/$name-proof2.txt"
 tr -d '\r' < "$R/$name-proof2.txt" | grep -q 'AutoAdminLogon *REG_SZ *1' || fail "autologon not set"
-if [ -n "$ZIP" ]; then
+if [ $drv != none ]; then
   tr -d '\r' < "$R/$name-proof2.txt" | grep -q 'LogPixels.*0xc0' || fail "LogPixels is not 192 (200 %)"
   tr -d '\r' < "$R/$name-proof2.txt" | grep -q 'CurrentHorizontalResolution *: *3840' || fail "guest desktop is not 3840 wide"
   tr -d '\r' < "$R/$name-proof2.txt" | grep -qi 'VirtIO' || fail "no VirtIO GPU display adapter in proof2"
 fi
-say "proof2 at $(el): elevated, Secure Boot, TPM 2.0, autologon$([ -n "$ZIP" ] && echo ', GPU driver bound at 3840x2160 200 %')"
+say "proof2 at $(el): elevated, Secure Boot, TPM 2.0, autologon$([ $drv != none ] && echo ", GPU driver ($drv) bound at 3840x2160 200 %")"
 "$D" "$name" shot "$R/$name-03-postboot.png" >/dev/null 2>&1
 
 say "waiting for the guest shutdown → egg build exit"

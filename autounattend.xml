@@ -70,6 +70,14 @@
           <Order>1</Order>
           <Path>reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path>
         </RunSynchronousCommand>
+        <!-- No network until the first logon (its first command, below, turns it on again).
+             With one, first-time setup downloads Windows' critical updates and nobody can opt
+             out; when that download fails it stops at "Something went wrong, OOBEZDP" and
+             waits for a person (seen 2026-12-28). A Path takes 259 characters. -->
+        <RunSynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+          <Order>2</Order>
+          <Path>powershell.exe -NoProfile -Command "foreach($i in 1..15){if(Get-NetAdapter){break};sleep 1};Get-NetAdapter|Disable-NetAdapter -Confirm:$false;Get-NetAdapter|Out-File C:\Windows\Panther\egg-net.txt"</Path>
+        </RunSynchronousCommand>
       </RunSynchronous>
     </component>
   </settings>
@@ -106,9 +114,18 @@
         <Password><Value></Value><PlainText>true</PlainText></Password>
       </AutoLogon>
       <FirstLogonCommands>
-        <!-- The media keeps whatever drive letter Windows gave the USB CD; find it. -->
+        <!-- The network, off since the specialize pass, and up to 30 seconds for an address. It
+             stands here and not in the script below, so that a Windows whose script did not run
+             is not left without a network. -->
         <SynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
           <Order>1</Order>
+          <CommandLine>powershell.exe -NoProfile -Command "Get-NetAdapter|Enable-NetAdapter -Confirm:$false;foreach($i in 1..30){if(Get-NetRoute -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue){break};sleep 1};Get-NetAdapter|Out-File -Append C:\Windows\Panther\egg-net.txt"</CommandLine>
+          <Description>EggRun first logon: the network</Description>
+          <RequiresUserInput>false</RequiresUserInput>
+        </SynchronousCommand>
+        <!-- The media keeps whatever drive letter Windows gave the USB CD; find it. -->
+        <SynchronousCommand wcm:action="add" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+          <Order>2</Order>
           <CommandLine>cmd.exe /c for %d in (D E F G H I J) do if exist %d:\egg\firstlogon.cmd call %d:\egg\firstlogon.cmd</CommandLine>
           <Description>EggRun first logon: proof, DPI, autologon, GPU driver, reboot</Description>
           <RequiresUserInput>false</RequiresUserInput>

@@ -42,7 +42,9 @@ sudo x86/install.sh w11 --keep
 
 What you get, in `~/.egg/eggs/w11.egg` (`/root/.egg/...` on Linux): an installed Windows 11
 Pro, local administrator `egg` with no password that logs on by itself and never expires, no sleep or screen
-timeout, Fast Startup off (a hibernate-resume would boot blind), VirtIO drivers in. Proof
+timeout, Fast Startup off (a hibernate-resume would boot blind), VirtIO drivers in. On a Mac
+the 3D display driver goes in too, from the disc Egg carries and attaches to the install (Egg
+0.8.1 or later; an older one installs without 3D unless you pass `--gpu-driver`). Proof
 files and screenshots land in `results/`. `--keep` leaves the egg; without it the lane
 removes the egg after proving it (that is the test mode). On failure the egg is always kept
 and `results/<name>-fail.png` shows the last frame.
@@ -50,7 +52,7 @@ and `results/<name>-fail.png` shows the last frame.
 Options: `--iso <path>` (another ISO), `--ram 16G --cpus 8 --disk 64G` (x86 lane; these are the
 floors and the defaults, a Windows egg never gets less; the Mac lane takes the same from
 `Eggfile`), `--media-only` (just the repacked ISO, to inspect),
-`--gpu-driver <zip>` (Mac lane: the VirtIO GPU 3D driver package, for 3D on the ARM egg).
+`--gpu-driver <zip>` (Mac lane: another 3D driver package in place of the one Egg carries).
 
 GPU and streaming (x86 lane): the egg is written with `--gpu virtio-gpu` (default, the 2D
 device every host has) or `--gpu nvidia --gpu-address 0000:c1:00.0` (whole-card passthrough;
@@ -84,10 +86,20 @@ machine, and a cut Windows comes back in Automatic Repair.
 
 A hub wants the bundle **signed** and its disk **packed**. The x86 lane does this itself when
 you pass `--keep`: a cold (disk-only) snapshot in `snapshots/<name>-build.egg`, a
-`metadata.toml` (title from `--title`, the card the hub shows), and `egg card` with a logo
-(`--logo <512x512.png>`, a flat placeholder otherwise) and the cold-boot screenshot, which
-signs the bundle with this machine's key. The Mac lane's `egg build` produces the build
-snapshot itself; `egg card w11 logo <png>` signs it.
+`metadata.toml` (title from `--title`, the card the hub shows), and `egg card` with the
+cold-boot screenshot, which signs the bundle with this machine's key. `--logo <512x512.png>`
+gives the egg a picture of its own; without one the hub, the Carton console, the desk and the
+Dock show Windows' mark.
+
+On a Mac it is two commands, with the egg stopped, as `--keep` leaves it:
+
+```bash
+egg snapshot --egg w11 --snapshot w11-build --cold    # the disk, packed
+egg card w11 add results/w11-04-coldboot.png          # the picture on its page; this signs the bundle
+```
+
+A mark of its own goes in with `egg card w11 logo <512x512.png>`, or with a `LOGO` line in the `Eggfile`
+before the build.
 
 Then, on an Egg Carton of your own, import on the control box:
 
