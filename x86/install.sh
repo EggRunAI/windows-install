@@ -243,6 +243,7 @@ while :; do
 done
 cp "$P1" "$R/$name-proof1.txt"; say "proof1 at $(el)"
 grep -q 'elevated=yes' "$R/$name-proof1.txt" || fail "firstlogon.cmd did not run elevated"
+tr -d '\r\000' < "$R/$name-proof1.txt" | grep -q 'Disabled' || fail "the network was not off during first-time setup (proof1): Windows can stop there and wait for a person"
 tr -d '\r' < "$R/$name-proof1.txt" | grep -q 'AutoAdminLogon *REG_SZ *1' || fail "autologon not set"
 "$D" "$name" shot "$R/$name-01-first-logon.png" >/dev/null 2>&1
 for _ in $(seq 120); do ralive || break; sleep 3; done

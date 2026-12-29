@@ -42,5 +42,7 @@ set SU=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup
  echo curl.exe -s -T "%%P%%" %DB%/w11-proof2.txt
  echo shutdown /s /t 20 /f
  echo del "%%~f0") > "%SU%\egg-postboot.cmd"
+rem What the network cards were in first-time setup and at the first logon (autounattend.xml).
+type C:\Windows\Panther\egg-net.txt >> "%P%" 2>nul
 curl.exe -s -T "%P%" %DB%/w11-proof1.txt
 shutdown /s /t 10 /f
